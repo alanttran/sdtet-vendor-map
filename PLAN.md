@@ -1,158 +1,123 @@
 # Plan: SD Tết 2027 Vendor Map website
 
-Turn the "Tết 2027 F Booths 3D" Claude artifact into a website on GitHub Pages:
-a public map to share, and a hidden password-gated team page with details,
-dashboards and current vendor status, refreshed daily.
+Turn the "Tết 2027 F Booths 3D" Claude artifact into a **public** website on GitHub Pages:
+a 3D map of the food booths that the team can share, refreshed daily with
+public-safe news about vendors.
 
 ## Decisions (Alan, 12/8)
 
 | # | Decision |
 |---|---|
-| 1 | Both: public map + hidden URL with password prompt for team details |
-| 2 | Vendor shows on public map when **accepted + paid**, or **cleared by Alan** |
+| 1 | Public site only. No team page, no password. Internal status stays in Slack / TASKS. |
+| 2 | Vendor shows on the map when **accepted + paid**, or **cleared by Alan** |
 | 3 | Daily data updates merge automatically |
-| 4 | Hosting: GitHub Pages only |
-| 5 | Zeffy is the source of truth (payments, orders, inventory) |
-| 6 | Public map uses storefront / booth photos only |
+| 4 | Hosting: GitHub Pages, from this public repo |
+| 5 | Zeffy is the source of truth for paid status |
+| 6 | Storefront / booth photos only |
 
-## Constraint: this repo is public
+## What is public vs never committed
 
-GitHub Pages has no server-side login, and everything committed to a public repo
-(including history) is readable by anyone. So:
+The repo and its history are public, so the rule is about what gets **committed**,
+not just what is shown.
 
-- **Nothing internal is ever committed in plain text**: payments, $ amounts, pending/reserve
-  status, outreach notes, questions for Tom, food-safety notes, contact info.
-- Team data is committed **only as encrypted blobs** and decrypted in the browser
-  after the password prompt.
-- A CI check blocks any commit that puts team-only fields into public files.
+| Public (committed, shown) | Never committed |
+|---|---|
+| Vendor name, booth spot, menu items | Paid / unpaid, amounts, refunds, checks |
+| Instagram handle (vendor's public account) | Pending, reserve, waitlist, passed-over vendors |
+| Storefront / booth photo | Outreach status, DMs, emails, contact info |
+| "Confirmed" / "new spot" / "menu added" news | Questions for Tom, TASKS ticket numbers, decisions |
+| Last updated date | Food-safety or quality notes, internal opinions |
+| | Inventory / sold counts, Zeffy order details |
 
-### How the password gate works (no secrets needed in the daily job)
+A vendor who doesn't pass the rule simply isn't in the data. Their spot shows as a
+plain "Food booth" tent.
 
-Hybrid encryption with the browser's built-in WebCrypto:
-
-1. One-time setup (Alan, locally): generate an RSA-OAEP keypair.
-   - `team/pubkey.json` – public key, committed in plain text.
-   - `team/key.enc.json` – private key, encrypted with AES-GCM using a key derived
-     from the team password (PBKDF2-SHA256, 600k iterations). Committed.
-2. Daily job: builds the team JSON, encrypts it with a fresh AES key, wraps that key
-   with the **public** key, commits `team/data.enc.json`. The job never knows the password.
-3. Team page (`/team-<random-slug>/`): password prompt → unwrap private key →
-   decrypt data → render. Password kept in `sessionStorage` only.
-4. Changing the password = re-wrap `key.enc.json` only.
-
-Limits to accept: strength = password strength (use a long passphrase); old encrypted
-blobs stay in git history, so a leaked password exposes past data too (rotate keypair if so).
-The hidden URL is obscurity only; the encryption is the real protection.
-
-Alternative if we ever want real login: make the repo private (GitHub Pro, ~$4/mo)
-or move to Cloudflare Pages + Access. Not needed for now.
-
-## Sources
+## Sources (read by the daily job, never copied into the repo)
 
 | Source | Used for |
 |---|---|
-| Artifact `Tết 2027 F Booths 3D` | three.js scene, site map v5 (2.95 px = 1 ft), spot coords F-00..F-22 / G-01..G-15, sinks, vendor menus, IG handles, images |
-| **Zeffy** (truth) | Campaigns: *Open-Food Vendor Application SDTET2027*, *Prepackaged Food Vendor Application SDTET2027*, *Sponsorships-Partnerships*, *Exhibitor Application SDTET2027*. Paid status, orders, refunds, inventory per column |
-| Slack `#food-vendor-curation` | Acceptance decisions, booth assignment changes, outreach |
-| Slack `#vendors-daily-updates` | Tom's 6:10 AM Claude post: questions, decisions, drafts (team view only) |
-| TASKS Google Sheet | Ticket numbers and decision status (team view only) |
-
-Rule when sources disagree: Zeffy wins for money; Slack/Alan wins for acceptance and spot.
-Conflicts are listed on the team dashboard, never silently resolved.
+| Artifact `Tết 2027 F Booths 3D` | three.js scene, site map v5 (2.95 px = 1 ft), spot coords F-00..F-22 / G-01..G-15, sinks, menus, IG handles, images |
+| **Zeffy** | Paid check: *Open-Food Vendor Application SDTET2027*, *Prepackaged Food Vendor Application SDTET2027*, *Sponsorships-Partnerships* |
+| Slack `#food-vendor-curation` | Acceptance decisions and booth assignments |
+| Slack `#vendors-daily-updates` | Cross-check for changes since last run |
 
 ## Repo layout
 
 ```
-data/                         PUBLIC, plain text
-  spots.json                  spot id -> map x,y, facing, group
-  public-vendors.json         only vendors passing the public rule: name, menu, spot, ig, photo
-  clearances.json             vendor ids Alan cleared manually (ids only)
-  updates.json                public "What's new" items (safe text only)
+data/
+  spots.json            spot id -> map x,y, facing, group
+  vendors.json          public vendors only: id, name, spot, menu, ig, photo
+  clearances.json       vendor ids Alan cleared manually (ids only)
+  updates.json          public "What's new" items, newest first
 img/
   sitemap.jpg
-  booths/<vendor>.jpg         storefront/booth photos only
-team/
-  pubkey.json, key.enc.json   see above
-  data.enc.json               encrypted: full vendor table, payments, status, daily log, conflicts
+  booths/<vendor>.jpg   storefront/booth photos only
 src/
-  scene.js                    three.js scene (ported), takes a vendor list
-  ui.js                       list, search, filter chips, booth card, keyboard nav
-  public.js                   loads data/*.json
-  team.js                     password prompt, decrypt, dashboards
-  crypto.js                   WebCrypto helpers (shared with scripts/encrypt.mjs)
+  scene.js              three.js scene (ported from the artifact)
+  ui.js                 list, search, F/G chips, booth card, keyboard nav
+  main.js               loads data/*.json, wires scene + ui
 scripts/
-  encrypt.mjs                 encrypt team JSON with pubkey
-  setup-keys.mjs              one-time keypair + password wrap (run locally)
-  check-public.mjs            CI guard: no team-only fields / words in public files
-index.html                    public map
-team-<slug>/index.html        team page
-.github/workflows/pages.yml   check → build → deploy to Pages
+  check-public.mjs      CI guard (see below)
+index.html
+.github/workflows/pages.yml   check -> deploy to Pages
 ```
 
-## Public map (`/`)
+## The site
 
-- Same 3D scene: overview, top view, walk the row, night, labels, tap booth → card,
-  arrow keys, search, F/G chips, compass. No swap tool, no PAID pill, no reserve/pending.
-- Booth card: name, spot, menu, IG link, storefront photo.
-- Vendor without a storefront photo: neutral tent front with name + main dish (no mocks).
-- Unassigned/unconfirmed spots: plain "Food booth" tent.
-- "What's new" strip: last 7 days of public items ("Pink Mango confirmed at F-09").
-- Mobile-first; 2D fallback (site map + clickable dots + list) if WebGL fails.
-
-## Team page (`/team-<slug>/`)
-
-- Everything the artifact shows today: PAID pill, photo kind, reserve/pending, source notes,
-  local-only swap tool, copy list.
-- **Status dashboard**: per vendor – accepted? paid (Zeffy amount, date)? cleared? on public map?
-  spot, days since acceptance unpaid.
-- **Inventory**: per column from Zeffy (H–K, L, M–P, prepack, open food), oversell warnings.
-- **Daily log**: one entry per day mirroring the Slack post + Zeffy deltas; filter by
-  questions / orders / food / payments. Vendor card shows that vendor's history.
-- **Conflicts**: e.g. Slack says paid, Zeffy has no order.
-- **Gaps view**: Vietnamese / warm food / carry-around sweets / Tết staples coverage.
+- Full-screen 3D site map: overview, top view, walk the row, night mode, labels,
+  tap a booth -> card, arrow keys, compass.
+- Booth list drawer with search (vendor, spot or dish) and F row / G row chips.
+- Booth card: name, spot, menu, Instagram link, storefront photo.
+- Vendor without a storefront photo: neutral tent front with name + main dish.
+- "What's new" strip: last 7 days of updates ("Pink Mango confirmed at F-09",
+  "3 new prepack vendors in the G row").
+- Removed from the artifact: PAID pill, photo-source notes, reserve/pending markers,
+  mock banners, swap tool.
+- Mobile-first; 2D fallback (site map image + clickable dots + list) if WebGL fails.
+- Vietnamese / English toggle later (Phase 3).
 
 ## Daily job
 
 Scheduled Claude task, daily ~6:45 AM PT (after Tom's 6:10 post), fresh session each run,
-connectors: Zeffy (read-only), Slack (read-only).
+connectors: Zeffy and Slack (read-only use).
 
-1. Pull Zeffy: orders + payment status for the open-food, prepack, sponsorship
-   and exhibitor campaigns since last run.
-2. Read `#vendors-daily-updates` latest post and `#food-vendor-curation` since last run.
-3. Apply rule: public = (accepted AND paid in Zeffy) OR in `clearances.json`.
-4. Write `data/public-vendors.json`, append `data/updates.json` (public-safe wording only),
-   build full team JSON → `scripts/encrypt.mjs` → `team/data.enc.json`.
-5. Branch `daily/<date>`, commit, open PR, enable auto-merge.
-6. CI (`check-public.mjs` + JSON schema + build) must pass → auto-merge → Pages deploy.
-   If CI fails, the PR stays open and the job posts a short note in `#vendors-daily-updates`.
+1. Read Zeffy orders for the food campaigns; read both Slack channels since last run.
+2. Work out the public set: (accepted AND paid in Zeffy) OR in `clearances.json`.
+   All of this happens in the session; none of the inputs are written to disk in the repo.
+3. Write only public fields to `data/vendors.json`; append public-safe items to
+   `data/updates.json`.
+4. Branch `daily/<date>`, commit, open PR, enable auto-merge.
+5. CI runs `check-public.mjs`, JSON schema check and a build. Pass -> merge -> deploy.
+   Fail -> PR stays open; job posts one line in `#vendors-daily-updates`.
+6. No changes -> no PR.
+
+`check-public.mjs` fails the build if any file in `data/` has a field outside the allowed
+list, or contains words like `paid`, `unpaid`, `$`, `refund`, `pending`, `reserve`,
+`waitlist`, `check`, `@vayasd.org`, phone numbers or emails.
 
 Alan clears a vendor by adding its id to `data/clearances.json` (or asking Claude to).
 
 ## Phases
 
 **Phase 1 – Port (1–2 days)**
-- Copy artifact code + images into repo; split data into JSON.
-- Upgrade three.js r128 → current (ES module OrbitControls, `outputColorSpace`).
-- Playwright screenshots: compare against the artifact.
-- Pages workflow live with the public map (initially only vendors that meet the rule).
+- Copy the artifact into the repo; split data into JSON with public fields only.
+- Copy only storefront/booth photos (kind = photo) and the site map.
+- Upgrade three.js r128 -> current (ES module OrbitControls, `outputColorSpace`).
+- Strip team-only UI; add "What's new" strip.
+- Playwright screenshots, desktop + phone.
+- `pages.yml` + `check-public.mjs`; first deploy with vendors that pass the rule today.
 
-**Phase 2 – Team page (1–2 days)**
-- `setup-keys.mjs`, `crypto.js`, password prompt, decrypt, port full artifact view.
-- `check-public.mjs` guard in CI.
-- Status dashboard + inventory.
+**Phase 2 – Daily job (1–2 days)**
+- Zeffy buyer name -> vendor id mapping (manual table for odd names).
+- Create the scheduled task; verify one full run end to end.
 
-**Phase 3 – Daily job (1–2 days)**
-- Zeffy mapping: Zeffy buyer name → vendor id (manual table for odd names).
-- Backfill daily log Nov 29 – today from Slack.
-- Create scheduled task; verify one full run end to end.
-
-**Phase 4 – Later**
-- Item-level menus (vendors submit full item lists) → dish search, gaps view.
+**Phase 3 – Later**
+- Full item menus (vendors submit every item) -> dish search.
 - Other rows (H–P retail, Cultural Village) once spot coords are measured.
 - Vietnamese toggle; festival-day "open now / sold out".
 
 ## Still to decide
 
-- Team password: Alan sets it locally in Phase 2 (never sent in chat or committed).
-- Custom domain on Pages (e.g. map.sdtet.com) or `alanttran.github.io/sdtet-vendor-map`.
-- Wording of public "What's new" items (proposed: only confirmations and new spots).
+- Custom domain (e.g. map.sdtet.com) or `alanttran.github.io/sdtet-vendor-map`.
+- Wording of "What's new" items (proposed: confirmations, new spots, menu additions only).
+- Ask vendors in the acceptance email that their photo and IG may be shown on the map.
